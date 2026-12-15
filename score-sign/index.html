@@ -1562,14 +1562,6 @@ async function renderSheetPages(i) {
     grow[r] = Math.min(need, sd.rowPx(r) * 4, 120);
   }
   const rowH = r => { if (grow[r]) return grow[r]; const h = sd.rowPx(r); return S.enlarge && byRow.has(r) ? Math.max(h, 35) : h; };
-  const pageRowsPx = (PT_H - MARGIN * 2) / 0.75 / k;
-  const bodyRows = []; for (let r = headRows[headRows.length - 1] + 1; r <= lastRow; r++) bodyRows.push(r);
-  const pages = []; let curRows = [...titleRows, ...headRows], used = curRows.reduce((a, r) => a + rowH(r), 0);
-  for (const r of bodyRows) {
-    if (used + rowH(r) > pageRowsPx && curRows.length > headRows.length) { pages.push(curRows); curRows = [...headRows]; used = headRows.reduce((a, q) => a + rowH(q), 0); }
-    curRows.push(r); used += rowH(r);
-  }
-  pages.push(curRows);
   const imgs = {};
   await Promise.all(Object.entries(sigs).map(([r, s]) => new Promise(res => { const im = new Image(); im.onload = () => { imgs[r] = im; res(); }; im.onerror = res; im.src = s.url; })));
   const firstTitle = titleRows.find(q => [...Array(sd.maxC + 1).keys()].some(cc => sd.cells.get(q + ',' + cc)));
@@ -1578,8 +1570,9 @@ async function renderSheetPages(i) {
      a cell past the table's right edge is pinned to that edge */
   const tableRight = colX[lastCol + 1];
   const xs = q => q > lastCol ? tableRight : colX[q];
-  function drawTitleRow(g, r, rows, rowY, u) {
-    const cols = [];
+  function layoutTitleRow(r) {
+    const cols = [], boxes = [];
+    let used = 0;                                   // right edge already taken by the text before
     for (let c = 0; c <= Math.max(lastCol, sd.maxC); c++) {
       if (hidden.has(c)) continue;
       const m = mergeAt(r, c); if (m && (m.c1 !== c || m.r1 !== r)) continue;
@@ -1598,11 +1591,52 @@ async function renderSheetPages(i) {
       else if (align === 'left') { L = xs(c); Rr = nextB; }
       else if (align === 'right') { L = prevB; Rr = xs(c + 1); }
       else { const mid = (xs(c) + xs(c + 1)) / 2, half = Math.max(1, Math.min(mid - prevB, nextB - mid)); L = mid - half; Rr = mid + half; }
-      let h = 0; if (m) { for (let q = r; q <= m.r2; q++) if (rows.includes(q)) h += rowH(q); } else h = rowH(r);
-      const isTitle = r === firstTitle;
-      drawFit(g, x.v, L * u, rowY.get(r) * u, (Rr - L) * u, h * u, { size: (isTitle ? 17 : BASE) * u, bold: isTitle, align, wrap: false, pad: 3 * u, font: FONT });
+      const isTitle = r === firstTitle, size = isTitle ? 17 : BASE;
+      meas.font = `${isTitle ? 'bold ' : ''}${size}px ${FONT}`;
+      let text = String(x.v).trim();
+      const need = Math.max(...text.split(/\r?\n/).map(t => meas.measureText(t).width)) + 8;
+      L = Math.max(L, used); Rr = Math.max(Rr, L + 1);
+      let wrap = /\n/.test(text);
+      if (need > Rr - L) {
+        // 1) 옆의 빈 공간까지 넓혀 쓰기 (다음 글자가 있는 곳 · 표 오른쪽 끝까지만)
+        const hi = Math.max(nextB, used + 1), w = Math.min(need, hi - used);
+        const from = align === 'left' ? L : align === 'right' ? Rr - w : (L + Rr - w) / 2;
+        L = Math.max(used, Math.min(from, hi - w)); Rr = L + w;
+        // 2) 그래도 한 줄에 안 들어가면(글자를 조금 줄여도) 이름 사이에서 줄 바꿈
+        if (need - 8 > (w - 6) / 0.85) wrap = true;
+      }
+      let lines = text.split(/\r?\n/);
+      if (wrap) { lines = wrapLines(meas, text.replace(/([,、])(?=\S)/g, '$1 '), Math.max(1, Rr - L - 7)); text = lines.join('\n'); }
+      used = need <= Rr - L && align === 'left' ? L + need : Rr;
+      boxes.push({ text, L, Rr, align, wrap, size, isTitle, lines: lines.length, r2: m ? m.r2 : r });
     });
+    return boxes;
   }
+  // 줄이 늘어난 만큼 위쪽 행 높이를 키움
+  const titleBoxes = {};
+  for (const r of titleRows) {
+    titleBoxes[r] = layoutTitleRow(r);
+    for (const b of titleBoxes[r]) {
+      if (b.lines < 2) continue;
+      let h = 0; for (let q = r; q <= Math.min(b.r2, cfg.headerRow - 1); q++) h += rowH(q);
+      const want = b.lines * b.size * 1.22 + 5;
+      if (want > h) grow[r] = rowH(r) + want - h;
+    }
+  }
+  function drawTitleRow(g, r, rows, rowY, u) {
+    for (const b of titleBoxes[r] || []) {
+      let h = 0; for (let q = r; q <= b.r2; q++) if (rows.includes(q)) h += rowH(q);
+      drawFit(g, b.text, b.L * u, rowY.get(r) * u, (b.Rr - b.L) * u, h * u, { size: b.size * u, bold: b.isTitle, align: b.align, wrap: b.wrap, pad: 3 * u, font: FONT });
+    }
+  }
+  const pageRowsPx = (PT_H - MARGIN * 2) / 0.75 / k;
+  const bodyRows = []; for (let r = headRows[headRows.length - 1] + 1; r <= lastRow; r++) bodyRows.push(r);
+  const pages = []; let curRows = [...titleRows, ...headRows], used = curRows.reduce((a, r) => a + rowH(r), 0);
+  for (const r of bodyRows) {
+    if (used + rowH(r) > pageRowsPx && curRows.length > headRows.length) { pages.push(curRows); curRows = [...headRows]; used = headRows.reduce((a, q) => a + rowH(q), 0); }
+    curRows.push(r); used += rowH(r);
+  }
+  pages.push(curRows);
   const out = [];
   for (const rows of pages) {
     const cv = document.createElement('canvas'); cv.width = Math.round(PT_W * RES); cv.height = Math.round(PT_H * RES);
