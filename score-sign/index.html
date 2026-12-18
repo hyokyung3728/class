@@ -1545,7 +1545,7 @@ function drawFit(g, text, x0, y0, w, h, o) {
   g.save(); g.beginPath(); g.rect(x0, y0, w, h); g.clip();
   g.fillStyle = '#111'; g.textBaseline = 'middle'; g.textAlign = al;
   const tx = al === 'center' ? x0 + w / 2 : al === 'right' ? x0 + w - padX : x0 + padX;
-  if (o.heavy) { g.strokeStyle = '#111'; g.lineWidth = size * 0.045; g.lineJoin = 'round'; }   // 한 단계 더 진하게
+  if (o.heavy) { g.strokeStyle = '#111'; g.lineWidth = size * 0.015; g.lineJoin = 'round'; }   // 한 단계 더 진하게
   for (const l of lines) { g.fillText(l, tx, y); if (o.heavy) g.strokeText(l, tx, y); y += lh; }
   g.restore();
 }
