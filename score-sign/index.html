@@ -1524,7 +1524,8 @@ function drawFit(g, text, x0, y0, w, h, o) {
   g.save(); g.beginPath(); g.rect(x0, y0, w, h); g.clip();
   g.fillStyle = '#111'; g.textBaseline = 'middle'; g.textAlign = al;
   const tx = al === 'center' ? x0 + w / 2 : al === 'right' ? x0 + w - padX : x0 + padX;
-  for (const l of lines) { g.fillText(l, tx, y); y += lh; }
+  if (o.heavy) { g.strokeStyle = '#111'; g.lineWidth = size * 0.045; g.lineJoin = 'round'; }   // 한 단계 더 진하게
+  for (const l of lines) { g.fillText(l, tx, y); if (o.heavy) g.strokeText(l, tx, y); y += lh; }
   g.restore();
 }
 async function renderSheetPages(i) {
@@ -1591,7 +1592,7 @@ async function renderSheetPages(i) {
       else if (align === 'left') { L = xs(c); Rr = nextB; }
       else if (align === 'right') { L = prevB; Rr = xs(c + 1); }
       else { const mid = (xs(c) + xs(c + 1)) / 2, half = Math.max(1, Math.min(mid - prevB, nextB - mid)); L = mid - half; Rr = mid + half; }
-      const isTitle = r === firstTitle, size = isTitle ? 17 : BASE;
+      const isTitle = r === firstTitle, size = isTitle ? 20 : BASE;
       meas.font = `${isTitle ? 'bold ' : ''}${size}px ${FONT}`;
       let text = String(x.v).trim();
       const need = Math.max(...text.split(/\r?\n/).map(t => meas.measureText(t).width)) + 8;
@@ -1617,16 +1618,16 @@ async function renderSheetPages(i) {
   for (const r of titleRows) {
     titleBoxes[r] = layoutTitleRow(r);
     for (const b of titleBoxes[r]) {
-      if (b.lines < 2) continue;
+      if (b.lines < 2 && !b.isTitle) continue;
       let h = 0; for (let q = r; q <= Math.min(b.r2, cfg.headerRow - 1); q++) h += rowH(q);
-      const want = b.lines * b.size * 1.22 + 5;
+      const want = b.lines * b.size * 1.22 + (b.isTitle ? 12 : 5);
       if (want > h) grow[r] = rowH(r) + want - h;
     }
   }
   function drawTitleRow(g, r, rows, rowY, u) {
     for (const b of titleBoxes[r] || []) {
       let h = 0; for (let q = r; q <= b.r2; q++) if (rows.includes(q)) h += rowH(q);
-      drawFit(g, b.text, b.L * u, rowY.get(r) * u, (b.Rr - b.L) * u, h * u, { size: b.size * u, bold: b.isTitle, align: b.align, wrap: b.wrap, pad: 3 * u, font: FONT });
+      drawFit(g, b.text, b.L * u, rowY.get(r) * u, (b.Rr - b.L) * u, h * u, { size: b.size * u, bold: b.isTitle, heavy: b.isTitle, align: b.align, wrap: b.wrap, pad: 3 * u, font: FONT });
     }
   }
   const pageRowsPx = (PT_H - MARGIN * 2) / 0.75 / k;
