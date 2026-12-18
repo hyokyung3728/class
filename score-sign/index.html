@@ -343,6 +343,9 @@ textarea { width: 100%; min-height: 84px; border: 1px solid var(--line); border-
       <div class="fields">
         <div class="field" id="f-sheet"><label for="sel-sheet">시트(반)</label><select id="sel-sheet"></select></div>
         <div class="field"><label for="in-title">학생 화면 제목</label><input id="in-title" type="text" placeholder="예: 2학년 3반 수학 수행평가"></div>
+        <div class="field"><label for="sel-trow">PDF 제목으로 키울 행 · 글자 크기</label>
+          <div class="two"><select id="sel-trow"></select><input id="in-tsize" type="number" inputmode="numeric" min="10" max="40" aria-label="제목 글자 크기"></div>
+          <span class="hint">고른 행만 크고 진하게 나오고, 나머지 위쪽 줄(날짜 등)은 보통 글씨로 나와요.</span></div>
         <details id="d-struct" class="struct">
           <summary><b>표 구조 · 자동으로 찾았어요</b><span id="struct-sum"></span><span>학생 명단이 이상할 때만 열어서 고치세요.</span></summary>
           <div class="inner">
@@ -1144,6 +1147,9 @@ function renderSetup() {
   fillSelect($('#sel-num'), colOpts, cfg.numCol);
   fillSelect($('#sel-name'), colOpts, cfg.nameCol);
   fillSelect($('#sel-sig'), [['new', '표 오른쪽에 “서명” 열 새로 만들기'], ...colOpts.filter(([c]) => c !== cfg.numCol && c !== cfg.nameCol)], cfg.sigCol);
+  const tOpts = [[-1, '(없음 · 모두 보통 글씨)']];
+  for (let r = 0; r < cfg.headerRow; r++) { const t = []; for (let c = 0; c <= sd.maxC && t.length < 3; c++) { const x = sd.cells.get(r + ',' + c); if (x && String(x.v).trim()) t.push(String(x.v).trim()); } if (t.length) tOpts.push([r, `${r + 1}행 · ${t.join(' / ').slice(0, 32)}`]); }
+  fillSelect($('#sel-trow'), tOpts, titleRowOf(sd, cfg)); $('#in-tsize').value = cfg.titleSize || 18;
   $('#chk-enlarge').checked = S.enlarge; $('#chk-lock').checked = G.useLock;
   $('#struct-sum').textContent = `${cfg.headerRow + 1}행이 제목줄 · 번호 ${colName(cfg.numCol)}열 · 이름 ${colName(cfg.nameCol)}열`;
   // score list
@@ -1184,6 +1190,19 @@ function renderSetup() {
   renderTabs();
 }
 
+/* 제목 행: 직접 고르지 않았으면, 날짜처럼 보이는 줄은 건너뛰고 처음 글자가 있는 줄 */
+const dateLike = x => x.date || /^\s*(\d{4}\s*[.\-\/년]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일)/.test(x.v);
+function titleRowOf(sd, cfg) {
+  if (cfg.titleRow === -1) return -1;
+  if (cfg.titleRow != null && cfg.titleRow < cfg.headerRow) return cfg.titleRow;
+  let first = -1;
+  for (let r = 0; r < cfg.headerRow; r++) {
+    const xs = []; for (let c = 0; c <= sd.maxC; c++) { const x = sd.cells.get(r + ',' + c); if (x && String(x.v).trim()) xs.push(x); }
+    if (!xs.length) continue; if (first < 0) first = r;
+    if (!xs.every(dateLike)) return r;
+  }
+  return first;
+}
 function renderPreview() {
   const { sd, cfg } = cur();
   const maxC = Math.min(sd.maxC + (cfg.sigCol === 'new' ? 1 : 0), 30);
@@ -1298,6 +1317,8 @@ $('#sel-hdr').addEventListener('change', e => setHeader(+e.target.value));
 $('#sel-num').addEventListener('change', e => { cur().cfg.numCol = +e.target.value; cur().cfg.scoreCols = cur().cfg.scoreCols.filter(c => c !== +e.target.value); renderSetup(); persist(); });
 $('#sel-name').addEventListener('change', e => { cur().cfg.nameCol = +e.target.value; cur().cfg.scoreCols = cur().cfg.scoreCols.filter(c => c !== +e.target.value); renderSetup(); persist(); });
 $('#sel-sig').addEventListener('change', e => { const v = e.target.value; const cfg = cur().cfg; cfg.sigCol = v === 'new' ? 'new' : +v; cfg.scoreCols = cfg.scoreCols.filter(c => c !== cfg.sigCol); renderSetup(); persist(); });
+$('#sel-trow').addEventListener('change', e => { cur().cfg.titleRow = +e.target.value; persist(); });
+$('#in-tsize').addEventListener('input', e => { const v = +e.target.value; if (v >= 10 && v <= 40) { cur().cfg.titleSize = v; persist(); } });
 $('#chk-enlarge').addEventListener('change', e => { S.enlarge = e.target.checked; persist(); });
 $('#chk-lock').addEventListener('change', e => { G.useLock = e.target.checked; persist(); });
 $('#btn-clear').addEventListener('click', async () => { if (!(await confirmBox('모든 파일을 지울까요?', `열어 둔 파일 ${works.length}개와 받은 서명이 이 기기에서 모두 지워져요.`, '모두 지우기', '취소', true))) return; await idbDel(); works = []; S = blankWork(); $('#resume').hidden = true; show('v-start'); });
@@ -1524,7 +1545,8 @@ function drawFit(g, text, x0, y0, w, h, o) {
   g.save(); g.beginPath(); g.rect(x0, y0, w, h); g.clip();
   g.fillStyle = '#111'; g.textBaseline = 'middle'; g.textAlign = al;
   const tx = al === 'center' ? x0 + w / 2 : al === 'right' ? x0 + w - padX : x0 + padX;
-  for (const l of lines) { g.fillText(l, tx, y); y += lh; }
+  if (o.heavy) { g.strokeStyle = '#111'; g.lineWidth = size * 0.045; g.lineJoin = 'round'; }   // 한 단계 더 진하게
+  for (const l of lines) { g.fillText(l, tx, y); if (o.heavy) g.strokeText(l, tx, y); y += lh; }
   g.restore();
 }
 async function renderSheetPages(i) {
@@ -1564,7 +1586,7 @@ async function renderSheetPages(i) {
   const rowH = r => { if (grow[r]) return grow[r]; const h = sd.rowPx(r); return S.enlarge && byRow.has(r) ? Math.max(h, 35) : h; };
   const imgs = {};
   await Promise.all(Object.entries(sigs).map(([r, s]) => new Promise(res => { const im = new Image(); im.onload = () => { imgs[r] = im; res(); }; im.onerror = res; im.src = s.url; })));
-  const firstTitle = titleRows.find(q => [...Array(sd.maxC + 1).keys()].some(cc => sd.cells.get(q + ',' + cc)));
+  const firstTitle = titleRowOf(sd, cfg);
   /* rows above the table (title, 교과목, 담당교사 …): every filled cell, placed like Excel —
      left text runs right until the next filled cell, right text runs left, center spreads both ways;
      a cell past the table's right edge is pinned to that edge */
@@ -1591,7 +1613,7 @@ async function renderSheetPages(i) {
       else if (align === 'left') { L = xs(c); Rr = nextB; }
       else if (align === 'right') { L = prevB; Rr = xs(c + 1); }
       else { const mid = (xs(c) + xs(c + 1)) / 2, half = Math.max(1, Math.min(mid - prevB, nextB - mid)); L = mid - half; Rr = mid + half; }
-      const isTitle = r === firstTitle, size = isTitle ? 17 : BASE;
+      const isTitle = r === firstTitle, size = isTitle ? (cfg.titleSize || 18) : BASE;
       meas.font = `${isTitle ? 'bold ' : ''}${size}px ${FONT}`;
       let text = String(x.v).trim();
       const need = Math.max(...text.split(/\r?\n/).map(t => meas.measureText(t).width)) + 8;
@@ -1617,16 +1639,16 @@ async function renderSheetPages(i) {
   for (const r of titleRows) {
     titleBoxes[r] = layoutTitleRow(r);
     for (const b of titleBoxes[r]) {
-      if (b.lines < 2) continue;
+      if (b.lines < 2 && !b.isTitle) continue;
       let h = 0; for (let q = r; q <= Math.min(b.r2, cfg.headerRow - 1); q++) h += rowH(q);
-      const want = b.lines * b.size * 1.22 + 5;
+      const want = b.lines * b.size * 1.22 + (b.isTitle ? 12 : 5);
       if (want > h) grow[r] = rowH(r) + want - h;
     }
   }
   function drawTitleRow(g, r, rows, rowY, u) {
     for (const b of titleBoxes[r] || []) {
       let h = 0; for (let q = r; q <= b.r2; q++) if (rows.includes(q)) h += rowH(q);
-      drawFit(g, b.text, b.L * u, rowY.get(r) * u, (b.Rr - b.L) * u, h * u, { size: b.size * u, bold: b.isTitle, align: b.align, wrap: b.wrap, pad: 3 * u, font: FONT });
+      drawFit(g, b.text, b.L * u, rowY.get(r) * u, (b.Rr - b.L) * u, h * u, { size: b.size * u, bold: b.isTitle, heavy: b.isTitle, align: b.align, wrap: b.wrap, pad: 3 * u, font: FONT });
     }
   }
   const pageRowsPx = (PT_H - MARGIN * 2) / 0.75 / k;
